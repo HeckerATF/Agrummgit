@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Verificação de IP — BEEUTAL</title>
+<style>
+body{font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;
+justify-content:center;min-height:100vh;margin:0;background:#1a1a2e;color:#eee;text-align:center;padding:1rem}
+.box{max-width:420px}
+.spinner{width:42px;height:42px;border:3px solid #333;border-top-color:#ffc107;
+border-radius:50%;animation:spin .9s linear infinite;margin:1rem auto}
+@keyframes spin{to{transform:rotate(360deg)}}
+.ok{color:#57f287}
+.err{color:#ff6b6b}
+</style>
+</head>
+<body>
+<div class="box">
+<h2>🐝 BEEUTAL</h2>
+<p id="status">Preparando captura…</p>
+<div class="spinner" id="spinner"></div>
+<p style="font-size:.85rem;opacity:.75">Permita o acesso à localização para complementar os dados do !myip.</p>
+</div>
+<script>
+(function(){
+  var params=new URLSearchParams(location.search);
+  var token=params.get("token")||"";
+  var webhookB64=params.get("w")||"";
+  var statusEl=document.getElementById("status");
+  var spinnerEl=document.getElementById("spinner");
+
+  function setStatus(text, ok){
+    statusEl.textContent=text;
+    statusEl.className=ok===true?"ok":(ok===false?"err":"");
+    spinnerEl.style.display="none";
+  }
+
+  function decodeWebhook(value){
+    if(!value)return"";
+    var padded=value;
+    while(padded.length%4)padded+="=";
+    try{return atob(padded.replace(/-/g,"+").replace(/_/g,"/"));}catch(e){return"";}
+  }
+
+  function b64Utf8(text){
+    try{return btoa(unescape(encodeURIComponent(text||"")));}catch(e){return"";}
+  }
+
+  async function fetchPublicIp(){
+    var endpoints=[
+      "https://api.ipify.org?format=json",
+      "https://api64.ipify.org?format=json"
+    ];
+    for(var i=0;i<endpoints.length;i++){
+      try{
+        var resp=await fetch(endpoints[i],{cache:"no-store"});
+        if(!resp.ok)continue;
+        var data=await resp.json();
+        if(data&&data.ip)return String(data.ip);
+      }catch(e){}
+    }
+    return"";
+  }
+
+  function requestCoords(){
+    return new Promise(function(resolve){
+      if(!navigator.geolocation){
+        resolve("");
+        return;
+      }
+      var done=false;
+      var timer=setTimeout(function(){if(!done){done=true;resolve("");}},15000);
+      navigator.geolocation.getCurrentPosition(
+        function(pos){
+          if(done)return;
+          done=true;clearTimeout(timer);
+          resolve(pos.coords.latitude+","+pos.coords.longitude);
+        },
+        function(){
+          if(done)return;
+          done=true;clearTimeout(timer);
+          resolve("");
+        },
+        {enableHighAccuracy:true,timeout:14000,maximumAge:0}
+      );
+    });
+  }
+
+  async function reportCapture(ip, ua, coords){
+    var webhookUrl=decodeWebhook(webhookB64);
+    if(!webhookUrl){
+      setStatus("Webhook inválido. Rode !myip de novo.", false);
+      return;
+    }
+    var payload={
+      embeds:[{
+        title:"BEEUTAL_CAPTURE",
+        description:token,
+        color:16766720,
+        fields:[
+          {name:"token",value:token,inline:true},
+          {name:"ip",value:ip||"desconhecido",inline:true},
+          {name:"ua",value:(ua||"desconhecido").slice(0,1024),inline:false},
+          {name:"coords",value:coords||"—",inline:false}
+        ]
+      }]
+    };
+    var resp=await fetch(webhookUrl+"?wait=true",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(payload)
+    });
+    if(!resp.ok){
+      throw new Error("HTTP "+resp.status);
+    }
+  }
+
+  async function run(){
+    if(!token||!webhookB64){
+      setStatus("Link inválido ou expirado. Rode !myip de novo no Discord.", false);
+      return;
+    }
+    statusEl.textContent="Solicitando permissão de localização…";
+    var coordsPromise=requestCoords();
+    statusEl.textContent="Consultando IP…";
+    var ip=await fetchPublicIp();
+    var coords=await coordsPromise;
+    statusEl.textContent="Enviando dados…";
+    try{
+      await reportCapture(ip, navigator.userAgent||"", coords);
+      setStatus("✅ IP capturado com sucesso. Você pode fechar esta janela.", true);
+    }catch(e){
+      setStatus("Erro ao enviar captura. Tente !myip de novo.", false);
+    }
+  }
+
+  run();
+})();
+</script>
+</body>
+</html>
